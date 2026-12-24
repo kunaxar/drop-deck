@@ -179,7 +179,7 @@
     <div class="searchbox"><input id="q" type="search" placeholder="Song name" autocomplete="off"><button class="pill acc" id="qBtn">SEARCH</button></div>
     <div id="results"></div>
     <div id="linkFallback" style="display:none;margin-top:10px">
-      <p class="note" id="linkNote">Search is not answering right now. Paste a YouTube link instead.</p>
+      <p class="note" id="linkNote">Or paste a YouTube link.</p>
       <div class="searchbox"><input id="linkIn" type="text" placeholder="Paste a YouTube link" autocomplete="off"><button class="pill" id="linkAdd">ADD</button></div>
     </div>
   </div>
@@ -554,28 +554,47 @@
   waveEl.addEventListener('pointercancel',endWaveDrag);
 
   /* ---------- search ---------- */
-  var PIPED=['https://pipedapi.ducks.party','https://pipedapi.nosebs.ru','https://api.piped.yt','https://pipedapi.astartes.nl'];
+  var PIPED=['https://pipedapi.ducks.party','https://pipedapi.kavin.rocks','https://pipedapi.adminforge.de',
+    'https://pipedapi.reallyaweso.me','https://pipedapi.r4fo.com','https://pipedapi.leptons.xyz',
+    'https://pipedapi.astartes.nl','https://pipedapi.nosebs.ru','https://api.piped.yt'];
+  var INVID=['https://invidious.f5.si','https://inv.nadeko.net','https://invidious.nerdvpn.de','https://yewtu.be','https://invidious.jing.rocks'];
+  function normPiped(j){return (j.items||[]).filter(function(x){return x.type==='stream'&&x.url&&x.duration;}).map(function(x){
+    return {vid:(x.url.split('v=').pop()||'').slice(0,11),t:x.title||'',a:x.uploaderName||'',d:x.duration||0};});}
+  function normInvid(j){return (Array.isArray(j)?j:[]).filter(function(x){return x.videoId&&x.lengthSeconds;}).map(function(x){
+    return {vid:x.videoId,t:x.title||'',a:x.author||'',d:x.lengthSeconds||0};});}
+  function ytUrl(q){return 'https://www.youtube.com/results?search_query='+encodeURIComponent(q);}
+  function renderResults(items){
+    var out=$('results');
+    out.innerHTML=items.slice(0,12).map(function(x){
+      return '<div class="res"><img src="https://i.ytimg.com/vi/'+x.vid+'/mqdefault.jpg" alt=""><div class="rt"><div>'+esc(x.t)+'</div><div>'+esc(x.a||'')+' \u00b7 '+fmt(x.d)+'</div></div><button data-add="'+x.vid+'" data-t="'+esc(x.t)+'" data-a="'+esc(x.a||'')+'" data-d="'+(x.d||0)+'">ADD</button></div>';
+    }).join('');
+    $('linkFallback').style.display='block';
+  }
+  function quietFallback(q){
+    var out=$('results');
+    out.innerHTML='<div class="empty">Not indexed here yet. <a href="'+ytUrl(q)+'" target="_blank" rel="noopener" style="color:var(--lime);text-decoration:none;font-weight:800">SEARCH YOUTUBE FOR \u201c'+esc(q)+'\u201d</a> and paste the link below.</div>';
+    $('linkFallback').style.display='block';
+  }
   function search(q){
-    var out=$('results');out.innerHTML='<div class="empty">Searching…</div>';
-    var i=0;
-    function tryNext(){
-      if(i>=PIPED.length){out.innerHTML='<div class="empty">No answer from search.</div>';$('linkFallback').style.display='block';return;}
-      var host=PIPED[i++];
-      var ctl=new AbortController();var to=setTimeout(function(){ctl.abort();},7000);
-      fetch(host+'/search?q='+encodeURIComponent(q)+'&filter=music_songs',{signal:ctl.signal})
-        .then(function(r){clearTimeout(to);if(!r.ok)throw new Error('http '+r.status);return r.json();})
-        .then(function(d){
-          var items=(d.items||[]).filter(function(x){return x.type==='stream'&&x.url&&x.duration;}).slice(0,12);
-          if(!items.length) throw new Error('empty');
-          out.innerHTML=items.map(function(x){
-            var vid=x.url.split('v=').pop();
-            return '<div class="res"><img src="https://i.ytimg.com/vi/'+vid+'/mqdefault.jpg" alt=""><div class="rt"><div>'+esc(x.title)+'</div><div>'+esc(x.uploaderName||'')+' · '+fmt(x.duration)+'</div></div><button data-add="'+vid+'" data-t="'+esc(x.title)+'" data-a="'+esc(x.uploaderName||'')+'" data-d="'+(x.duration||0)+'">ADD</button></div>';
-          }).join('');
-          $('linkFallback').style.display='none';
-        })
-        .catch(function(){clearTimeout(to);tryNext();});
+    var out=$('results');
+    out.innerHTML='<div class="empty">Searching\u2026</div>';
+    var done=false, tasks=[];
+    var cached=null; try{cached=localStorage.getItem('dd.host');}catch(e){}
+    var piped=cached?[cached].concat(PIPED.filter(function(h){return h!==cached;})):PIPED;
+    piped.forEach(function(h){tasks.push({u:h+'/search?q='+encodeURIComponent(q)+'&filter=music_songs',f:normPiped,host:h});});
+    INVID.forEach(function(h){tasks.push({u:h+'/api/v1/search?q='+encodeURIComponent(q)+'&type=video',f:normInvid,host:h});});
+    function take(items,host){
+      if(done)return; done=true;
+      try{if(host)localStorage.setItem('dd.host',host);}catch(e){}
+      renderResults(items);
     }
-    tryNext();
+    tasks.forEach(function(t){
+      var ctl=new AbortController(), to=setTimeout(function(){ctl.abort();},5000);
+      fetch(t.u,{signal:ctl.signal}).then(function(r){clearTimeout(to);if(!r.ok)throw new Error('http');return r.json();})
+        .then(function(j){var items=t.f(j); if(items.length)take(items,t.host);})
+        .catch(function(){clearTimeout(to);});
+    });
+    setTimeout(function(){if(!done){done=true;quietFallback(q);}},6500);
   }
   function addSong(vid,t,a,d){
     if(!vid) return;
