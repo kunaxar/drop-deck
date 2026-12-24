@@ -326,6 +326,7 @@
     if(s === YT.PlayerState.PLAYING){
       playing = true; renderTransport();
       var d = decks[key], song = songAt(d.idx);
+      if(song && song.bad){ song.bad = false; save(); render(); }
       if(song && !song.title){
         try{
           var data = d.player.getVideoData();
@@ -410,40 +411,26 @@
     if(!decks[to].ready){ stopAll(); return; }
     var ms = Math.max(600, state.crossfade * 1000);
     var start = startOf(song);
-    var d = decks[to];
-    d.idx = nextI;
+    var p = decks[to].player;
+    var usedCue = (decks[to].cued === song.vid);
+    decks[to].idx = nextI;
+    decks[to].cued = null;
     state.current = nextI;
     setVol(to, 0);
     try{
-      if(d.cued === song.vid){ d.player.seekTo(start, true); d.player.playVideo(); }
-      else { d.player.loadVideoById({ videoId: song.vid, startSeconds: start }); }
+      if(usedCue){ p.seekTo(start, true); p.playVideo(); }
+      else { p.loadVideoById({ videoId: song.vid, startSeconds: start }); }
     }catch(e){}
-    d.cued = null;
-    handoff = { from: from, to: to, timer: null, wait: null };
+    handoff = { from: from, to: to, wait: null, timer: null };
 
-    // Only fade once the incoming deck is really running, so the handoff is a
+    // Fade only once the incoming deck is really running, so the handoff is a
     // fade between two live tracks instead of a fade into silence.
-    var t0 = Date.now(), last = -1;
-    handoff.wait = setInterval(function(){
-      if(!handoff) return;
-      var cur = 0;
-      try{ cur = decks[to].player.getCurrentTime() || 0; }catch(e){}
-      var running = (last >= 0 && cur - last > 0.04) || cur > start + 0.2;
-      last = cur;
-      if(running){ clearInterval(handoff.wait); handoff.wait = null; doFade(); }
-      else if(Date.now() - t0 > 5000){
-        // incoming never started: drop it and move to the next one
-        clearInterval(handoff.wait); handoff.wait = null;
-        var bad = songAt(nextI);
-        if(bad) bad.bad = true;
-        abortHandoff();
-        save(); render();
-        setTimeout(beginHandoff, 500);
-      }
-    }, 200);
+    var t0 = Date.now(), last = -1, retried = false, faded = false;
 
-    function doFade(){
-      if(!handoff) return;
+    function startFade(){
+      if(faded || !handoff) return;
+      faded = true;
+      if(handoff.wait){ clearInterval(handoff.wait); handoff.wait = null; }
       ramp(to, 100, ms);
       ramp(from, 0, ms);
       handoff.timer = setTimeout(function(){
@@ -453,8 +440,40 @@
         handoff = null;
         save(); render(); renderTransport();
         setTimeout(cueNext, 800);
+        watchIncoming(to);
       }, ms + 120);
     }
+
+    handoff.wait = setInterval(function(){
+      if(!handoff || faded) return;
+      var cur = 0, st = -9;
+      try{ cur = p.getCurrentTime() || 0; st = p.getPlayerState(); }catch(e){}
+      var running = (last >= 0 && cur - last > 0.04) || st === 1 || st === 3;
+      last = cur;
+      if(running) return startFade();
+      var waited = Date.now() - t0;
+      if(usedCue && !retried && waited > 1200){
+        retried = true;
+        try{ p.loadVideoById({ videoId: song.vid, startSeconds: start }); }catch(e){}
+      }
+      if(waited > 9000) startFade();
+    }, 200);
+  }
+
+  // After a handoff, if the incoming deck never starts, drop it and move on
+  // rather than sitting in silence. Buffering is common, so this is generous.
+  function watchIncoming(key){
+    var t1 = 0;
+    try{ t1 = decks[key].player.getCurrentTime() || 0; }catch(e){}
+    setTimeout(function(){
+      if(active !== key || !playing) return;
+      var t2 = 0;
+      try{ t2 = decks[key].player.getCurrentTime() || 0; }catch(e){}
+      if(t2 - t1 > 0.3) return;
+      var s = songAt(decks[key].idx);
+      if(s){ s.bad = true; save(); render(); }
+      beginHandoff();
+    }, 10000);
   }
 
   function abortHandoff(){
