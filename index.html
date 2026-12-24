@@ -344,7 +344,13 @@
     var d = decks[key], song = songAt(d.idx);
     if(song){ song.bad = true; save(); render(); }
     toast('That video will not play here (embedding blocked)');
-    if(key === active && playing){ playing = false; beginHandoff(); }
+    if(handoff && key === handoff.to){
+      abortHandoff();
+      setTimeout(beginHandoff, 600);
+    } else if(key === active && playing){
+      playing = false;
+      beginHandoff();
+    }
   }
 
   /* ---------------- transport ---------------- */
@@ -413,17 +419,53 @@
       else { d.player.loadVideoById({ videoId: song.vid, startSeconds: start }); }
     }catch(e){}
     d.cued = null;
-    ramp(to, 100, ms);
-    ramp(from, 0, ms);
-    handoff = { from: from, to: to };
-    setTimeout(function(){
-      try{ decks[from].player.pauseVideo(); }catch(e){}
-      setVol(from, 0);
-      active = to;
-      handoff = null;
-      save(); render(); renderTransport();
-      setTimeout(cueNext, 800);
-    }, ms + 120);
+    handoff = { from: from, to: to, timer: null, wait: null };
+
+    // Only fade once the incoming deck is really running, so the handoff is a
+    // fade between two live tracks instead of a fade into silence.
+    var t0 = Date.now(), last = -1;
+    handoff.wait = setInterval(function(){
+      if(!handoff) return;
+      var cur = 0;
+      try{ cur = decks[to].player.getCurrentTime() || 0; }catch(e){}
+      var running = (last >= 0 && cur - last > 0.04) || cur > start + 0.2;
+      last = cur;
+      if(running){ clearInterval(handoff.wait); handoff.wait = null; doFade(); }
+      else if(Date.now() - t0 > 5000){
+        // incoming never started: drop it and move to the next one
+        clearInterval(handoff.wait); handoff.wait = null;
+        var bad = songAt(nextI);
+        if(bad) bad.bad = true;
+        abortHandoff();
+        save(); render();
+        setTimeout(beginHandoff, 500);
+      }
+    }, 200);
+
+    function doFade(){
+      if(!handoff) return;
+      ramp(to, 100, ms);
+      ramp(from, 0, ms);
+      handoff.timer = setTimeout(function(){
+        try{ decks[from].player.pauseVideo(); }catch(e){}
+        setVol(from, 0);
+        active = to;
+        handoff = null;
+        save(); render(); renderTransport();
+        setTimeout(cueNext, 800);
+      }, ms + 120);
+    }
+  }
+
+  function abortHandoff(){
+    if(!handoff) return;
+    if(handoff.wait) clearInterval(handoff.wait);
+    if(handoff.timer) clearTimeout(handoff.timer);
+    var to = handoff.to, from = handoff.from;
+    handoff = null;
+    try{ decks[to].player.pauseVideo(); }catch(e){}
+    setVol(to, 0);
+    if(from === active){ setVol(from, 100); }
   }
 
   function cueNext(){
