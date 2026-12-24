@@ -228,10 +228,29 @@
 
   function byLang(l){return CATALOG.filter(function(s){return s.lang===l;});}
   function genreCount(l,g){return byLang(l).filter(function(s){return s.g===g;}).length;}
+  /* one canonical chip per artist: collapse spelling variants so the guest list
+     does not show VISHAL & SHEKHAR next to VISHAL AND SHEYKHAR next to VISHAL DADLANI */
+  var ARTIST_ALIASES=[
+    [/^VISHAL\s*(&|AND)\s*SHEY?KHA?R$/,'VISHAL & SHEKHAR'],
+    [/^VISHAL\s*DADLANI$/,'VISHAL & SHEKHAR'],
+    [/^SACHIN\s*[-&]?\s*JIGAR$/,'SACHIN-JIGAR'],
+    [/^YO\s*YO\s*HONEY\s*SINGH$/,'YO YO HONEY SINGH'],
+    [/^VISHAL\s*MISHRA$/,'VISHAL MISHRA']
+  ];
+  function canonArtist(a){
+    var u=String(a||'').toUpperCase().replace(/\s+/g,' ').replace(/\s+AND\s+/g,' & ').trim();
+    for(var i=0;i<ARTIST_ALIASES.length;i++){ if(ARTIST_ALIASES[i][0].test(u)) return ARTIST_ALIASES[i][1]; }
+    return a.trim();
+  }
   function artistList(){
-    var m={};
-    CATALOG.forEach(function(s){(s.a||'').split(',').forEach(function(a){a=a.trim();if(a)m[a]=(m[a]||0)+1;});});
+    var m={},label={};
+    CATALOG.forEach(function(s){(s.a||'').split(',').forEach(function(a){a=a.trim();if(!a)return;var c=canonArtist(a);m[c]=(m[c]||0)+1;if(!label[c]||a.length<label[c].length)label[c]=a;});});
     return Object.keys(m).sort(function(a,b){return m[b]-m[a];});
+  }
+  function artistMatch(s,a){
+    var parts=(s.a||'').split(',');
+    for(var i=0;i<parts.length;i++){ if(canonArtist(parts[i])===a) return true; }
+    return false;
   }
 
   function renderStep(){
@@ -283,7 +302,7 @@
     }
     var picked=[];
     if(S.artists.length){
-      var fav=pool.filter(function(s){return S.artists.some(function(a){return (s.a||'').indexOf(a)>=0;});});
+      var fav=pool.filter(function(s){return S.artists.some(function(a){return artistMatch(s,a);});});
       picked=fav.slice(0,20);
       var rest=pool.filter(function(s){return picked.indexOf(s)<0;});
       picked=picked.concat(shuffle(rest)).slice(0,30);
@@ -351,6 +370,7 @@
     if(opts.fadeOutOther){ramp(other,0,opts.fadeOutOther);setTimeout(function(){try{deck[other].p.pauseVideo();}catch(e){}},opts.fadeOutOther+80);}
     else{try{deck[other].p.pauseVideo();}catch(e){}setVol(other,0);}
     playing=true;save();renderPlayer();setPlayBtn();
+    watchStart(key,startOf(s),s.vid,0);
     setTimeout(cueNext,1500);
   }
 
@@ -367,9 +387,17 @@
     var s=S.set[ni],ms=Math.max(600,S.crossfade*1000),start=startOf(s),p=deck[to].p;
     var usedCue=deck[to].cued===s.vid;
     deck[to].idx=ni;deck[to].cued=null;S.idx=ni;setVol(to,0);
-    try{ if(usedCue){p.seekTo(start,true);p.playVideo();} else {p.loadVideoById({videoId:s.vid,startSeconds:start});} }catch(e){}
-    handoff={from:from,to:to,wait:null,timer:null};
-    var t0=Date.now(),last=-1,retried=false,faded=false;
+    try{ if(usedCue){p.seekTo(start,true);p.playVideo();} else {p.loadVideoById({videoId:s.vid,startSeconds:start});p.playVideo();} }catch(e){}
+    handoff={from:from,to:to,wait:null,timer:null,start:start,ni:ni};
+    var t0=Date.now(),faded=false,reseeked=0;
+    /* only fade once the incoming deck is really AT the hook and moving, never on
+       "it moved a bit" - a fresh load that ignores startSeconds starts at 0:00 and
+       used to trigger the fade straight into the intro */
+    function atHook(){
+      var c=-1,stt=-9;
+      try{c=p.getCurrentTime()||0;stt=p.getPlayerState();}catch(e){}
+      return (c>=start-1.5 && c<=start+5 && (stt===1||stt===3));
+    }
     function fade(){
       if(faded||!handoff)return; faded=true;
       if(handoff.wait){clearInterval(handoff.wait);handoff.wait=null;}
@@ -377,20 +405,56 @@
       handoff.timer=setTimeout(function(){
         try{deck[from].p.pauseVideo();}catch(e){}
         setVol(from,0);active=to;handoff=null;save();renderPlayer();
+        /* if the seek slipped during the fade, put it back on the hook */
+        try{var c=p.getCurrentTime()||0; if(Math.abs(c-start)>6){p.seekTo(start,true);p.playVideo();}}catch(e){}
         setTimeout(cueNext,800);watch(to);
       },ms+120);
     }
+    function giveUp(){
+      if(!handoff)return;
+      if(handoff.wait){clearInterval(handoff.wait);handoff.wait=null;}
+      try{deck[to].p.pauseVideo();}catch(e){}
+      setVol(to,0);
+      var b=S.set[ni]; if(b)b.bad=true;
+      handoff=null;
+      agentNote('THAT ONE WOULD NOT START AT THE HOOK, SKIPPING IT');
+      setTimeout(handoffNext,400);
+    }
     handoff.wait=setInterval(function(){
       if(!handoff||faded)return;
-      var c=0,stt=-9;
-      try{c=p.getCurrentTime()||0;stt=p.getPlayerState();}catch(e){}
-      var run=(last>=0&&c-last>0.04)||stt===1||stt===3;
-      last=c;
-      if(run) return fade();
+      if(atHook()) return fade();
       var w=Date.now()-t0;
-      if(usedCue&&!retried&&w>1200){retried=true;try{p.loadVideoById({videoId:s.vid,startSeconds:start});}catch(e){}}
-      if(w>9000) fade();
+      if(w>1500 && reseeked<2){
+        reseeked++;
+        try{p.seekTo(start,true);p.playVideo();}catch(e){}
+        return;
+      }
+      if(w>8000) return giveUp();
     },200);
+  }
+  function agentNote(t){var el=$('agentMsg'); if(el) el.textContent=t;}
+  function watchStart(k,start,vid,attempt){
+    var p=deck[k].p,t0=Date.now(),base=null;
+    var iv=setInterval(function(){
+      if(active!==k){clearInterval(iv);return;}
+      var c=-1;
+      try{c=p.getCurrentTime()||0;}catch(e){}
+      if(base===null)base=c;
+      if(c-base>0.4){clearInterval(iv);return;}
+      if(Date.now()-t0>4500){
+        clearInterval(iv);
+        if(!attempt){
+          agentNote('THAT ONE WOULD NOT START. TRYING IT AGAIN.');
+          try{p.loadVideoById({videoId:vid,startSeconds:start});p.playVideo();}catch(e){}
+          watchStart(k,start,vid,1);
+        } else {
+          var s=cur(k); if(s)s.bad=true;
+          agentNote('THAT ONE WOULD NOT PLAY, SKIPPING IT');
+          toast('Skipping a track that would not play');
+          handoffNext();
+        }
+      }
+    },400);
   }
   function watch(k){var t1=0;try{t1=deck[k].p.getCurrentTime()||0;}catch(e){}
     setTimeout(function(){
@@ -443,6 +507,8 @@
       var li=s.in/s.d*100, lo=s.out/s.d*100;
       var i1=document.createElement('div');i1.className='hlabel';i1.id='inLabel';i1.textContent='IN '+fmt(s.in);i1.style.left=li+'%';i1.style.display='block';
       var i2=document.createElement('div');i2.className='hlabel out';i2.id='outLabel';i2.textContent='OUT '+fmt(s.out);i2.style.left=lo+'%';i2.style.display='block';
+      /* short hooks put IN and OUT on top of each other: stack them when the gap is tight */
+      if((lo-li)/100*(wave.clientWidth||600) < 96){ i1.style.top='-24px'; }
       wave.appendChild(i1);wave.appendChild(i2);
       $('agentMsg').textContent = s.fixed ? ('CUTTING AT '+fmt(s.out)+', HOLDING THE ENERGY') : ('NOT SURE I FOUND THE BEST PART OF '+String(s.t).toUpperCase()+'. IF I\'M OFF, DRAG TO IT AND I\'LL LEARN');
     } else {
@@ -477,9 +543,10 @@
     if(!wdrag) return;
     var s=wdrag.s,r=wdrag.rect;
     var t=Math.max(0,Math.min(s.d,(e.clientX-r.left)/r.width*s.d));
-    if(wdrag.mode==='in') s.in=Math.max(0,Math.min(t,s.out-5));
-    else if(wdrag.mode==='out') s.out=Math.min(s.d,Math.max(t,s.in+5));
-    else { var ni=Math.max(0,Math.min(s.d-wdrag.len,t-wdrag.off)); s.in=ni; s.out=ni+wdrag.len; }
+    function r1(v){return Math.round(v*10)/10;}
+    if(wdrag.mode==='in') s.in=r1(Math.max(0,Math.min(t,s.out-5)));
+    else if(wdrag.mode==='out') s.out=r1(Math.min(s.d,Math.max(t,s.in+5)));
+    else { var ni=r1(Math.max(0,Math.min(s.d-wdrag.len,t-wdrag.off))); s.in=ni; s.out=r1(ni+wdrag.len); }
     renderPlayer();
   });
   function endWaveDrag(){ if(!wdrag) return; wdrag.s.fixed=true; wdrag=null; save(); renderSet(); renderPlayer(); toast('Hook saved'); }
