@@ -231,7 +231,7 @@
   /* one canonical chip per artist: collapse spelling variants so the guest list
      does not show VISHAL & SHEKHAR next to VISHAL AND SHEYKHAR next to VISHAL DADLANI */
   var ARTIST_ALIASES=[
-    [/^VISHAL\s*(&|AND)\s*SHEY?KHA?R$/,'VISHAL & SHEKHAR'],
+    [/^VISHAL\s*[-&\/]?\s*(?:AND\s+)?SHEY?KHA?R$/,'VISHAL & SHEKHAR'],
     [/^VISHAL\s*DADLANI$/,'VISHAL & SHEKHAR'],
     [/^SACHIN\s*[-&]?\s*JIGAR$/,'SACHIN-JIGAR'],
     [/^YO\s*YO\s*HONEY\s*SINGH$/,'YO YO HONEY SINGH'],
