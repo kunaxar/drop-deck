@@ -500,6 +500,7 @@ var CATALOG = [{"vid":"CK5dtbG19mo","t":"Kala Chashma","a":"Badshah, Neha Kakkar
   /* ---------- events ---------- */
   document.addEventListener('click',function(e){
     var t=e.target.closest('button'); if(!t) return;
+    if(t.id==='surprise'){S.artists=[];S.step=4;renderStep();return;}
     var d=t.dataset;
     if(d.lang){toggle(S.langs,d.lang);renderStep();}
     else if(d.genre){toggle(S.genres,d.genre);renderStep();}
