@@ -225,6 +225,10 @@
   var PEOPLE=[["4–6","Music you can talk over"],["10–20","A proper party"],["20+","A dancefloor"]];
   var GENRES=["Dance","Party","Wedding","Retro","Desi Hip-Hop"];
   var LANGS=["Hindi","Punjabi"];
+  function refreshLangs(){
+    var c={}; CATALOG.forEach(function(s){c[s.lang]=(c[s.lang]||0)+1;});
+    LANGS=Object.keys(c).sort(function(a,b){return (c[b]-c[a])||a.localeCompare(b);});
+  }
 
   function byLang(l){return CATALOG.filter(function(s){return s.lang===l;});}
   function genreCount(l,g){return byLang(l).filter(function(s){return s.g===g;}).length;}
@@ -300,8 +304,9 @@
     return GEN_E[s.g]!=null?GEN_E[s.g]:0.7;
   }
   function tempoOf(s){
-    if(s.bpm&&s.bpm>50&&s.bpm<200) return s.bpm;
-    return GEN_B[s.g]!=null?GEN_B[s.g]:120;
+    var base=GEN_B[s.g]!=null?GEN_B[s.g]:120;
+    if(s.e!=null) base+=Math.round((energyOf(s)-0.7)*14);
+    return base;
   }
   function filmOf(s){
     var t=String(s.t||'');
@@ -741,6 +746,7 @@
   load();
   fetch('catalog.json',{cache:'no-store'}).then(function(r){return r.json();}).then(function(list){
     CATALOG=Array.isArray(list)?list:[];
+    refreshLangs();
     if(S.set.length){S.step=1;renderStep();renderSet();show('scr-set');}else{renderStep();}
   }).catch(function(){
     document.getElementById('stepBody').innerHTML='<h1>CATALOGUE MISSING</h1><p class="sub">Could not load catalog.json next to this page.</p>';
