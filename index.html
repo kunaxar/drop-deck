@@ -306,18 +306,26 @@
   var GEN_E={'Dance':0.85,'Bhangra':0.92,'Party':0.74,'Wedding':0.6,'Folk':0.52,'Retro':0.44};
   var GEN_B={'Dance':124,'Bhangra':142,'Party':118,'Wedding':110,'Folk':114,'Retro':102};
   var E_STATS=null;
+  function rankOf(v, arr){
+    var lo=0, hi=arr.length-1;
+    while(lo<hi){ var mid=(lo+hi)>>1; if(arr[mid]<v) lo=mid+1; else hi=mid; }
+    return lo;
+  }
   function energyOf(s){
     if(s.e!=null&&isFinite(s.e)){
-      if(E_STATS&&E_STATS.hi>E_STATS.lo){ var t=(s.e-E_STATS.lo)/(E_STATS.hi-E_STATS.lo); return Math.max(0,Math.min(1,0.12+0.88*t)); }
+      if(E_STATS&&E_STATS.sorted.length>=8){
+        var r=rankOf(s.e,E_STATS.sorted)/(E_STATS.sorted.length-1);
+        return 0.08+0.92*r;
+      }
       return Math.max(0,Math.min(1,s.e/0.17));
     }
     var g=GEN_E[s.g]!=null?GEN_E[s.g]:0.7;
     return 0.12+0.88*Math.max(0,Math.min(1,(g-0.4)/0.55));
   }
+  function isMeasured(s){ return s.e!=null&&isFinite(s.e); }
   function computeEStats(pool){
-    var v=pool.filter(function(s){return s.e!=null&&isFinite(s.e);}).map(function(s){return s.e;}).sort(function(a,b){return a-b;});
-    if(v.length<8){ E_STATS=null; return; }
-    E_STATS={lo:v[Math.floor(v.length*0.1)], hi:v[Math.floor(v.length*0.9)]};
+    var v=pool.filter(isMeasured).map(function(s){return s.e;}).sort(function(a,b){return a-b;});
+    E_STATS = v.length>=8 ? {sorted:v} : null;
   }
   function tempoOf(s){
     var base=GEN_B[s.g]!=null?GEN_B[s.g]:120;
@@ -359,6 +367,7 @@
         if(f&&f===prevF) cost+=60;
         if(prevB!=null){ var d=Math.abs(b-prevB); cost+= d>14 ? (d-14)*0.14 : d*0.02; }
         if(slot<16 && S.artists.length && S.artists.some(function(x){return artistMatch(s,x);})) cost-=0.7;
+        if(!isMeasured(s) && (slot < n*0.34 || slot > n*0.66)) cost+=1.8;
         cost+=Math.random()*0.4;
         if(cost<bestCost){bestCost=cost;bestI=i;}
       }
