@@ -292,7 +292,62 @@
     b.innerHTML=h;
   }
 
-  function buildSet(){
+  /* ---------- sequencing: energy curve, no repeats, tempo steps ---------- */
+  var GEN_E={'Dance':0.85,'Bhangra':0.92,'Party':0.74,'Wedding':0.6,'Folk':0.52,'Retro':0.44};
+  var GEN_B={'Dance':124,'Bhangra':142,'Party':118,'Wedding':110,'Folk':114,'Retro':102};
+  function energyOf(s){
+    if(s.e!=null&&isFinite(s.e)) return Math.max(0,Math.min(1,s.e/0.33));
+    return GEN_E[s.g]!=null?GEN_E[s.g]:0.7;
+  }
+  function tempoOf(s){
+    if(s.bpm&&s.bpm>50&&s.bpm<200) return s.bpm;
+    return GEN_B[s.g]!=null?GEN_B[s.g]:120;
+  }
+  function filmOf(s){
+    var t=String(s.t||'');
+    var m=t.match(/\(\s*from\s+["'\u2018\u2019]?([^)"'\u2019]+)/i)||t.match(/[-–]\s*from\s+["'\u2018\u2019]?([^)"'\u2019]+)/i)||t.match(/\(\s*film\s*[:\-]?\s*([^)]+)\)/i);
+    if(!m) return '';
+    return m[1].toLowerCase().replace(/[^a-z0-9]+/g,'').slice(0,26);
+  }
+  function firstArtist(s){
+    var a=String(s.a||'').split(/\s*(?:,|&|feat\.?|ft\.?|with)\s*/i)[0];
+    return canonArtist(a||'');
+  }
+  function curve(night,n){
+    var c=[];
+    for(var i=0;i<n;i++){
+      var t=n>1?i/(n-1):0;
+      if(night==='ONLY BANGERS') c.push(0.88+0.12*t);
+      else if(night==='WARMING UP') c.push(0.24+0.42*t);
+      else if(night==='WINDING DOWN') c.push(0.86-0.56*t);
+      else c.push(t<0.6 ? 0.55+0.4*(t/0.6) : 0.95-0.17*((t-0.6)/0.4));
+    }
+    return c;
+  }
+  function sequence(pool,night,n,anchor){
+    var tgt=curve(night,n);
+    if(anchor){ var ae=energyOf(anchor); for(var q=0;q<5;q++){ var w=1-q/5; tgt[q]=tgt[q]*(1-w)+ae*w; } }
+    var cand=pool.slice(), out=[], prevA='', prevF='', prevB=null;
+    for(var slot=0; slot<n && cand.length; slot++){
+      var bestI=-1, bestCost=1e9;
+      for(var i=0;i<cand.length;i++){
+        var s=cand[i];
+        var cost=Math.abs(energyOf(s)-tgt[slot])*3.2;
+        var a=firstArtist(s), f=filmOf(s), b=tempoOf(s);
+        if(a&&a===prevA) cost+=100;
+        if(f&&f===prevF) cost+=60;
+        if(prevB!=null){ var d=Math.abs(b-prevB); cost+= d>14 ? (d-14)*0.14 : d*0.02; }
+        if(slot<16 && S.artists.length && S.artists.some(function(x){return artistMatch(s,x);})) cost-=0.7;
+        cost+=Math.random()*0.4;
+        if(cost<bestCost){bestCost=cost;bestI=i;}
+      }
+      if(bestI<0) break;
+      var pick=cand.splice(bestI,1)[0];
+      out.push(pick); prevA=firstArtist(pick); prevF=filmOf(pick); prevB=tempoOf(pick);
+    }
+    return out;
+  }
+  function buildSet(anchor){
     var pool=CATALOG.slice();
     if(S.langs.length) pool=pool.filter(function(s){return S.langs.indexOf(s.lang)>=0;});
     if(S.genres.length){
@@ -300,18 +355,12 @@
       var f=pool.filter(function(s){return want.indexOf(s.g)>=0;});
       if(f.length) pool=f;
     }
-    var picked=[];
-    if(S.artists.length){
-      var fav=pool.filter(function(s){return S.artists.some(function(a){return artistMatch(s,a);});});
-      picked=fav.slice(0,20);
-      var rest=pool.filter(function(s){return picked.indexOf(s)<0;});
-      picked=picked.concat(shuffle(rest)).slice(0,30);
-    } else {
-      picked=shuffle(pool).slice(0,30);
-    }
-    if(S.night==='WARMING UP') picked.reverse();
-    if(S.night==='WINDING DOWN') picked.sort(function(a,b){return (b.d||0)-(a.d||0);});
-    S.set=picked.map(function(s){return {vid:s.vid,t:s.t,a:s.a,d:s.d,in:(s.in==null?null:s.in),out:(s.out==null?null:s.out)};});
+    if(anchor) pool=pool.filter(function(s){return s.vid!==anchor.vid;});
+    var n=anchor?29:30;
+    var picked=sequence(pool,S.night,n,anchor);
+    var map=function(s){return {vid:s.vid,t:s.t,a:s.a,d:s.d,lang:s.lang,g:s.g,in:(s.in==null?null:s.in),out:(s.out==null?null:s.out)};};
+    S.set=picked.map(map);
+    if(anchor){ var a2=map(anchor); a2.in=(anchor.in==null?null:anchor.in); a2.out=(anchor.out==null?null:anchor.out); S.set.unshift(a2); }
     S.idx=0;
   }
   function shuffle(a){a=a.slice();for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var t=a[i];a[i]=a[j];a[j]=t;}return a;}
@@ -684,8 +733,7 @@
   $('changeApply').addEventListener('click',function(){
     $('modalChange').classList.remove('on');
     var cur=S.set[S.idx];
-    buildSet();
-    if(cur){S.set=S.set.filter(function(s){return s.vid!==cur.vid;});S.set.unshift(cur);S.idx=0;}
+    buildSet(cur);
     save();renderSet();renderPlayer();toast('Re-picked the rest of the night');
   });
 
